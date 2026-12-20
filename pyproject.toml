@@ -89,10 +89,16 @@ test = [
 # DEILE roda em no-op se este extra não está instalado OU se
 # DEILE_OTLP_ENDPOINT não está set — instale apenas quando quiser correlacionar
 # traces/métricas num backend (Tempo/Loki/Prometheus/Grafana).
+#
+# Teto <1.46: o SDK 1.46 removeu os kwargs trace_id/span_id/trace_flags de
+# LogRecord (agora via `context`) e renomeou InMemoryLogExporter. Com ele,
+# emit_log_record (dispatch_log_export.py) levanta TypeError — engolido pelo
+# failure-isolation — e TODO log de dispatch é descartado em silêncio. O teto
+# sai junto com a migração do emit para a API nova.
 otel = [
-    "opentelemetry-api>=1.27.0",
-    "opentelemetry-sdk>=1.27.0",
-    "opentelemetry-exporter-otlp-proto-grpc>=1.27.0",
+    "opentelemetry-api>=1.27.0,<1.46",
+    "opentelemetry-sdk>=1.27.0,<1.46",
+    "opentelemetry-exporter-otlp-proto-grpc>=1.27.0,<1.46",
 ]
 # Shell CLI baseado em Textual (issue #317, Fase 0+1 — opt-in).
 # Quando ``textual`` nao esta instalado, ``python3 deile.py --ui textual``
