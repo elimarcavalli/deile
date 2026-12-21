@@ -116,10 +116,54 @@ class TestGeminiMapping:
         assert R.request_overrides("gemini", "gemini-3.5-flash", "high") == {}
 
     def test_3x_uses_thinking_level(self):
-        assert R.gemini_thinking_kwargs("gemini-3.5-flash", "medium") == {"thinking_level": "medium"}
+        assert R.gemini_thinking_kwargs("gemini-3-flash-preview", "medium") == {"thinking_level": "medium"}
         assert R.gemini_thinking_kwargs("gemini-3.1-flash-lite", "off") == {"thinking_level": "minimal"}
         # xhigh/max collapse to high for 3.x
         assert R.gemini_thinking_kwargs("gemini-3.1-pro-preview", "max") == {"thinking_level": "high"}
+
+    @pytest.mark.parametrize(
+        ("model_id", "effort", "expected"),
+        [
+            # Pro não aceita minimal: off/minimal sobem para low.
+            ("gemini-3.1-pro-preview", "off", "low"),
+            ("gemini-3.1-pro-preview", "minimal", "low"),
+            ("gemini-3.1-pro-preview", "medium", "medium"),
+            # 3-pro só tem low/high: medium sobe para high.
+            ("gemini-3-pro-preview", "minimal", "low"),
+            ("gemini-3-pro-preview", "medium", "high"),
+            # 3.8-flash perdeu o minimal.
+            ("gemini-3.8-flash", "off", "low"),
+            ("gemini-3.8-flash", "medium", "medium"),
+            # id específico não pode casar com a linha do prefixo dele.
+            ("gemini-3.5-flash-lite", "minimal", "minimal"),
+            ("models/gemini-3.1-flash-lite", "minimal", "minimal"),
+        ],
+    )
+    def test_3x_level_is_clamped_to_what_the_model_supports(self, model_id, effort, expected):
+        assert R.gemini_thinking_kwargs(model_id, effort) == {"thinking_level": expected}
+
+    @pytest.mark.parametrize(
+        ("effort", "expected"),
+        [("off", "low"), ("minimal", "low"), ("low", "low"), ("medium", "high"), ("high", "high")],
+    )
+    def test_3x_model_outside_the_table_gets_only_common_levels(self, effort, expected):
+        # gemini-3.5-flash está no catálogo mas não na tabela da doc: só low/high
+        # são aceitos por TODA linha dela.
+        assert R.gemini_thinking_kwargs("gemini-3.5-flash", effort) == {"thinking_level": expected}
+
+    @pytest.mark.parametrize("model_id", ["gemini-2.0-flash", "gemini-1.5-pro", "gemini-4-carbon", ""])
+    def test_non_25_non_3x_model_omits_thinking_config(self, model_id):
+        # Antes, todo id que não era 2.5 recebia thinking_level.
+        assert R.gemini_thinking_kwargs(model_id, "high") is None
+
+    def test_clamp_falls_back_to_highest_supported_level(self):
+        assert R._clamp_gemini_level("high", ("minimal", "low")) == "low"
+
+    def test_every_table_row_supports_the_common_levels(self):
+        # Invariante que justifica _GEMINI3_COMMON_LEVELS para ids fora da tabela.
+        for marker, levels in R._GEMINI3_LEVELS_BY_MODEL:
+            assert set(R._GEMINI3_COMMON_LEVELS) <= set(levels), marker
+            assert set(levels) <= set(R._GEMINI_LEVEL_ORDER), marker
 
     def test_25_uses_thinking_budget(self):
         assert R.gemini_thinking_kwargs("gemini-2.5-flash", "off") == {"thinking_budget": 0}

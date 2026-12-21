@@ -31,6 +31,7 @@ mais novo que o SDK instalado.
 from __future__ import annotations
 
 import logging
+import re
 from typing import Any, Dict, Optional, Tuple
 
 logger = logging.getLogger(__name__)
@@ -56,6 +57,51 @@ OPENAI_EFFORTS: Tuple[str, ...] = (
 GEMINI_EFFORTS: Tuple[str, ...] = (
     "off", "minimal", "low", "medium", "high", "auto",
 )
+
+#: Ordem crescente dos níveis de ``thinking_level``.
+_GEMINI_LEVEL_ORDER: tuple[str, ...] = ("minimal", "low", "medium", "high")
+
+#: Níveis de ``thinking_level`` que cada modelo Gemini 3.x aceita — tabela
+#: "Controlling thinking" da doc oficial (lida em 2026-12-21). Nem todo modelo
+#: aceita todo nível: os Pro não têm ``minimal`` e o 3-pro não tem ``medium``.
+#: Casa por substring do ``model_id``; a primeira linha que casa vence, então
+#: ids mais específicos vêm antes dos que são prefixo deles.
+_GEMINI3_LEVELS_BY_MODEL: tuple[tuple[str, tuple[str, ...]], ...] = (
+    ("gemini-3.8-flash", ("low", "medium", "high")),
+    ("gemini-3.6-flash", _GEMINI_LEVEL_ORDER),
+    ("gemini-3.5-flash-lite", _GEMINI_LEVEL_ORDER),
+    ("gemini-3.1-flash-lite", _GEMINI_LEVEL_ORDER),
+    ("gemini-3.1-pro", ("low", "medium", "high")),
+    ("gemini-3-flash", _GEMINI_LEVEL_ORDER),
+    ("gemini-3-pro", ("low", "high")),
+)
+
+#: Modelo 3.x fora da tabela: só os níveis que TODA linha dela aceita. Um nível
+#: não suportado é erro da API a cada turno; arredondar para cima só custa tokens.
+_GEMINI3_COMMON_LEVELS: tuple[str, ...] = ("low", "high")
+
+_GEMINI3_MODEL_RE = re.compile(r"gemini-3(?:\.\d+)?-")
+
+
+def _gemini3_supported_levels(model_id: str) -> tuple[str, ...]:
+    """Níveis de ``thinking_level`` aceitos pelo modelo 3.x *model_id*."""
+    for marker, levels in _GEMINI3_LEVELS_BY_MODEL:
+        if marker in model_id:
+            return levels
+    return _GEMINI3_COMMON_LEVELS
+
+
+def _clamp_gemini_level(level: str, supported: tuple[str, ...]) -> str:
+    """Menor nível suportado que não fica abaixo de *level*.
+
+    Arredonda para cima: nunca entrega menos raciocínio do que o pedido.
+    ``high`` é aceito por todos os modelos, então sempre há candidato.
+    """
+    wanted = _GEMINI_LEVEL_ORDER.index(level)
+    for candidate in _GEMINI_LEVEL_ORDER[wanted:]:
+        if candidate in supported:
+            return candidate
+    return supported[-1]
 
 #: DeepSeek V4: ``reasoning_effort`` aceita ``high``/``max``; ``off`` desliga o
 #: thinking (``thinking.type=disabled``); ``auto`` = default (thinking on,
@@ -231,6 +277,11 @@ def gemini_thinking_kwargs(model_id: str, effort: Any) -> Optional[Dict[str, Any
     família 3.x usa ``thinking_level`` (minimal/low/medium/high). NÃO misturar
     os dois na mesma request (a API rejeita) — por isso este helper devolve
     apenas um dos dois.
+
+    Na 3.x o nível é ajustado ao que o modelo aceita (ver
+    ``_GEMINI3_LEVELS_BY_MODEL``): ``off``/``minimal`` num Pro vira ``low``.
+    Modelo que não é 2.5 nem 3.x devolve ``None`` — não se presume que aceite
+    ``thinking_config``.
     """
     norm = normalize_effort(effort)
     if norm is None or norm == "auto":
@@ -249,6 +300,8 @@ def gemini_thinking_kwargs(model_id: str, effort: Any) -> Optional[Dict[str, Any
         if budget == 0 and "pro" in mid:
             budget = 128
         return {"thinking_budget": budget}
+    if not _GEMINI3_MODEL_RE.search(mid):
+        return None
     # 3.x — thinking_level
     level = {
         "off": "minimal", "minimal": "minimal", "low": "low",
@@ -257,4 +310,4 @@ def gemini_thinking_kwargs(model_id: str, effort: Any) -> Optional[Dict[str, Any
     }.get(norm)
     if level is None:
         return None
-    return {"thinking_level": level}
+    return {"thinking_level": _clamp_gemini_level(level, _gemini3_supported_levels(mid))}
