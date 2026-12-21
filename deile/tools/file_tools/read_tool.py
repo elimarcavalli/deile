@@ -14,6 +14,31 @@ from ..base import SyncTool, ToolContext, ToolResult, ToolStatus
 
 logger = logging.getLogger(__name__)
 
+# Abaixo disto o palpite do chardet não é usado. Calibrado para a escala de
+# confiança do chardet 5.x (texto Latin-1 correto sai com 0,73); o 7.x usa outra
+# escala (~0,1 para o mesmo texto) — por isso o teto `<6` no pyproject.
+_MIN_DETECTION_CONFIDENCE = 0.7
+
+
+def _decode_with_fallbacks(raw_data: bytes, detected_encoding: str | None) -> str:
+    """Decodifica *raw_data*: encoding detectado → UTF-8 → cp1252 → latin-1.
+
+    UTF-16/32 NÃO entram na cadeia: sem BOM esses codecs "decodificam" quase
+    qualquer sequência de bytes de tamanho par, e um arquivo Latin-1 voltava
+    como ideogramas. cp1252 cobre o legado ocidental (inclusive PT-BR).
+    """
+    for codec in (detected_encoding, "utf-8", "cp1252"):
+        if not codec:
+            continue
+        try:
+            content = raw_data.decode(codec)
+        except (UnicodeError, LookupError):
+            continue
+        # Remove BOM se presente
+        return content.removeprefix('\ufeff')
+    # latin-1 mapeia os 256 bytes: nunca falha.
+    return raw_data.decode("latin-1")
+
 # Filler tokens (articles, pronouns) that may appear between a verb and the
 # file reference, e.g. "read the readme". Used by ReadFileTool path-extraction
 # regexes; shared so the vocabulary stays in one place.
@@ -63,40 +88,16 @@ class ReadFileTool(SyncTool):
 
             # Para arquivos de texto, detecta encoding automaticamente
             if settings.file_encoding_detection:
-                try:
-                    detected = chardet.detect(raw_data)
-                    encoding = detected.get('encoding', 'utf-8')
-                    confidence = detected.get('confidence', 0)
+                detected = chardet.detect(raw_data)
+                encoding = detected.get('encoding')
+                confidence = detected.get('confidence') or 0
 
-                    logger.debug(f"Detected encoding for {file_path}: {encoding} (confidence: {confidence:.2f})")
+                logger.debug(f"Detected encoding for {file_path}: {encoding} (confidence: {confidence:.2f})")
 
-                    # Se confiança baixa, tenta encodings comuns
-                    if confidence < 0.7:
-                        encodings_to_try = ['utf-8', 'utf-16', 'latin-1', 'cp1252', 'iso-8859-1']
-                    else:
-                        encodings_to_try = [encoding, 'utf-8', 'utf-16', 'latin-1']
-
-                    # Tenta cada encoding
-                    for enc in encodings_to_try:
-                        try:
-                            content = raw_data.decode(enc)
-                            # Remove BOM se presente
-                            if content.startswith('﻿'):
-                                content = content[1:]
-                            logger.debug(f"Successfully read {file_path} with encoding: {enc}")
-                            return content
-                        except (UnicodeDecodeError, UnicodeError):
-                            continue
-
-                    # Fallback final - força utf-8 com errors='replace'
-                    content = raw_data.decode('utf-8', errors='replace')
-                    logger.warning(f"Used fallback utf-8 with errors='replace' for {file_path}")
-                    return content
-
-                except ImportError:
-                    # Se chardet não disponível, usa fallbacks manuais
-                    logger.debug("chardet not available, using manual encoding detection")
-                    return self._read_file_manual_encoding(file_path)
+                return _decode_with_fallbacks(
+                    raw_data,
+                    encoding if confidence >= _MIN_DETECTION_CONFIDENCE else None,
+                )
             else:
                 # Se detecção automática desabilitada, força UTF-8
                 return raw_data.decode('utf-8', errors='replace')
@@ -202,25 +203,6 @@ Este arquivo contém dados binários não-texto.
 Primeira linha de bytes (hex): {raw_data[:32].hex()}
 Primeira linha de bytes (ascii): {raw_data[:32].decode('ascii', errors='replace')}
 """
-
-    def _read_file_manual_encoding(self, file_path: Path) -> str:
-        """Detecção manual de encoding sem chardet"""
-        encodings = ['utf-8', 'utf-16', 'utf-16-le', 'utf-16-be', 'latin-1', 'cp1252', 'iso-8859-1']
-
-        for encoding in encodings:
-            try:
-                content = file_path.read_text(encoding=encoding)
-                # Remove BOM se presente
-                if content.startswith('﻿'):
-                    content = content[1:]
-                logger.debug(f"Successfully read {file_path} with manual encoding: {encoding}")
-                return content
-            except (UnicodeDecodeError, UnicodeError):
-                continue
-
-        # Última tentativa com errors='replace'
-        logger.warning(f"All encodings failed for {file_path}, using utf-8 with errors='replace'")
-        return file_path.read_text(encoding='utf-8', errors='replace')
 
     @property
     def description(self) -> str:

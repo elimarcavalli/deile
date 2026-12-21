@@ -7,6 +7,11 @@ updates:
     open-pull-requests-limit: 10
     assignees:
       - "elimarcavalli"
+    ignore:
+      # O pyproject limita chardet a <6 (limiar de confiança do read_file
+      # calibrado para o 5.x); subir de major exige recalibrar, não só o pin.
+      - dependency-name: "chardet"
+        update-types: ["version-update:semver-major"]
   # Actions fixadas por SHA não se atualizam sozinhas (runtime Node depreciado, CVEs).
   - package-ecosystem: "github-actions"
     directory: "/"
