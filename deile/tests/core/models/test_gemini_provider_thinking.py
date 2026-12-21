@@ -43,7 +43,8 @@ def _provider(model_id: str, monkeypatch) -> GeminiProvider:
     [
         ("gemini-3-flash-preview", "high", "HIGH"),
         ("gemini-3.1-pro-preview", "low", "LOW"),
-        ("gemini-3.5-flash", "off", "MINIMAL"),
+        ("gemini-3.1-flash-lite", "off", "MINIMAL"),
+        ("gemini-3.1-pro-preview", "off", "LOW"),
     ],
 )
 def test_gemini_3x_effort_becomes_thinking_level(monkeypatch, model_id, effort, expected_level):
