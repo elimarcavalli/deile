@@ -60,7 +60,10 @@ dependencies = [
     "annotated-types>=0.7",
     "typing-inspection>=0.4",
     "wcwidth>=0.2",
-    "chardet>=5.0",
+    # Teto <6: o read_file só usa o palpite do chardet acima de 0,7 de confiança,
+    # limiar calibrado para a escala do 5.x. No 7.x a escala é outra (~0,1 para
+    # Latin-1 correto) e a detecção de encodings não-ocidentais deixa de valer.
+    "chardet>=5.0,<6",
     "GitPython>=3.1.60",
     "py7zr>=1.1.3",
     "watchdog>=6.0",
